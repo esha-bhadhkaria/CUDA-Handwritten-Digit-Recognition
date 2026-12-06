@@ -13,6 +13,7 @@ FILES = [
     "t10k-labels-idx1-ubyte.gz"
 ]
 
+# Download only files that are not already present, allowing the script to be rerun.
 def download_dataset():
     os.makedirs("dataset", exist_ok=True)
     for filename in FILES:
@@ -21,14 +22,17 @@ def download_dataset():
             print("Downloading:", filename)
             urllib.request.urlretrieve(BASE_URL + filename, path)
 
+# MNIST image files use a 16-byte big-endian header followed by uint8 pixels.
 def load_images(filename):
     with gzip.open(filename, "rb") as f:
         magic, count, rows, cols = struct.unpack(">IIII", f.read(16))
         images = np.frombuffer(f.read(), dtype=np.uint8)
 
+    # Flatten each image to one feature vector and normalize pixel intensities.
     images = images.reshape(count, rows * cols)
     return images.astype(np.float32) / 255.0
 
+# MNIST label files contain an 8-byte header followed by one uint8 label per image.
 def load_labels(filename):
     with gzip.open(filename, "rb") as f:
         magic, count = struct.unpack(">II", f.read(8))
