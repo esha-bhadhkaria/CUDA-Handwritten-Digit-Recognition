@@ -1,6 +1,8 @@
 #include <cuda_runtime.h>
 #include "neural_network.cuh"
 
+// Each thread computes one output element C[row, col] using a dot product.
+// Inputs and output are stored as row-major matrices.
 __global__ void matrixMultiplyKernel(const float* A, const float* B, float* C, int M, int N, int K) {
     int row = blockIdx.y * blockDim.y + threadIdx.y;
     int col = blockIdx.x * blockDim.x + threadIdx.x;
@@ -22,6 +24,8 @@ __global__ void reluKernel(const float* input, float* output, int size) {
     }
 }
 
+// Convenience wrapper for a standalone matrix multiplication. It allocates device
+// buffers, copies inputs to the GPU, launches the kernel, and copies the result back.
 void matrixMultiply(const float* A, const float* B, float* C, int M, int N, int K) {
     float *d_A, *d_B, *d_C;
     size_t sizeA = M * K * sizeof(float);
@@ -66,6 +70,8 @@ void relu(const float* input, float* output, int size) {
 #define HIDDEN_SIZE 128
 #define OUTPUT_SIZE 10
 
+// Adds the hidden-layer bias for each sample, then applies ReLU in the same pass.
+// Modulo maps each flattened element to its neuron (bias) index.
 __global__ void biasReluKernel(
     float* hidden,
     const float* bias,
@@ -97,6 +103,8 @@ __global__ void biasKernel(
     }
 }
 
+// One block (with one active thread in this launch configuration) handles one sample.
+// Subtracting the row maximum before exponentiation improves numerical stability.
 __global__ void softmaxKernel(
     const float* input,
     float* output,
@@ -133,6 +141,8 @@ __global__ void softmaxKernel(
     }
 }
 
+// Intermediate activations remain on the GPU until probabilities and hidden outputs
+// are copied back for the host-side training loop.
 void forwardPass(
     const float* input,
     const float* W1,
@@ -250,6 +260,7 @@ void forwardPass(
 }
 
 #define LEARNING_OUTPUT_SIZE 10
+// Combines Softmax and cross-entropy derivatives: p - target for each class.
 __global__ void outputGradientKernel(
     const float* probabilities,
     const int* labels,
@@ -284,6 +295,8 @@ __global__ void updateParametersKernel(
     }
 }
 
+// Transfers probabilities and labels to the GPU, computes output gradients,
+// and copies the resulting batch-sized gradient array back to host memory.
 void calculateOutputGradient(
     const float* probabilities,
     const int* labels,
@@ -360,6 +373,7 @@ void updateParameters(
     cudaFree(d_gradients);
 }
 
+// Computes dW2[h, o] as the batch-average sum of hidden[b, h] * outputGrad[b, o].
 __global__ void weightGradientKernel(
     const float* hidden,
     const float* outputGrad,
@@ -384,6 +398,8 @@ __global__ void weightGradientKernel(
     }
 }
 
+// Propagates output gradients through W2 and applies the derivative of ReLU.
+// The saved hidden activation is zero wherever the ReLU input was non-positive.
 __global__ void hiddenGradientKernel(
     const float* outputGrad,
     const float* W2,
@@ -433,6 +449,7 @@ __global__ void inputWeightGradientKernel(
     }
 }
 
+// Each thread reduces one hidden neuron's gradient across all samples in the batch.
 __global__ void hiddenBiasGradientKernel(
     const float* hiddenGrad,
     float* db1,
@@ -468,6 +485,8 @@ __global__ void outputBiasGradientKernel(
     }
 }
 
+// Backpropagation wrapper: transfers the batch and parameters to the GPU, launches
+// the weight/bias gradient kernels, then copies the averaged gradients to host memory.
 void calculateGradients(
     const float* input,
     const float* hidden,
@@ -566,6 +585,8 @@ void calculateGradients(
 
 #include <cmath>
 
+// Computes -log(p_correct) independently for each sample in the batch.
+// A small lower bound prevents log(0) if the correct-class probability underflows.
 __global__ void crossEntropyKernel(
     const float* probabilities,
     const int* labels,
@@ -588,6 +609,7 @@ __global__ void crossEntropyKernel(
     }
 }
 
+// Computes per-sample loss on the GPU, then averages those losses on the CPU.
 float calculateLoss(
     const float* probabilities,
     const int* labels,
